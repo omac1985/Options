@@ -176,3 +176,70 @@ class Store:
                         "on conflict do nothing",
                         (ticker, day, rules_version, run_id, outcome, reason,
                          json.dumps(fired), rec_id))
+
+    # ---- step 5: grading and backtests
+
+    def save_backtest(self, version, params, summary, trades, equity) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("insert into backtests (rules_version, params, summary, trades, equity) "
+                        "values (%s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)",
+                        (version, *(json.dumps(x, default=_jsonable)
+                                    for x in (params, summary, trades, equity))))
+
+    def ungraded(self) -> list[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute("select r.record from recommendations r left join outcomes o "
+                        "on o.rec_id = r.rec_id where o.rec_id is null order by r.created_at")
+            return [row[0] for row in cur.fetchall()]
+
+    def save_outcome(self, rec_id: str, outcome: dict) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("insert into outcomes (rec_id, graded_at, exit_date, exit_reason, "
+                        "exit_price, pnl_usd, detail) values (%s, now(), %s, %s, %s, %s, %s::jsonb) "
+                        "on conflict do nothing",
+                        (rec_id, outcome["exit_date"], outcome["exit_reason"],
+                         outcome["exit_price"], outcome["pnl_usd"],
+                         json.dumps(outcome, default=_jsonable)))
+
+
+class RetryingStore:
+    """A Store whose read-only lookups reconnect and retry when the
+    connection drops (home Wi-Fi to the Supabase pooler drops now and then).
+    Writes go straight through with no retry, so nothing is written twice
+    or silently lost."""
+
+    READS = {"daily_vol_row", "read_raw", "closes_upto", "iv_history", "has_daily_vol"}
+
+    def __init__(self, factory=None, retries: int = 6, wait_s: float = 5.0):
+        self._factory = factory or Store
+        self._retries, self._wait = retries, wait_s
+        self._store = self._factory()
+
+    def _reconnect(self):
+        import psycopg
+        try:
+            self._store.conn.close()
+        except Exception:
+            pass
+        try:
+            self._store = self._factory()
+        except psycopg.OperationalError:
+            pass        # still down: the next attempt fails and waits again
+
+    def __getattr__(self, name):
+        attr = getattr(self._store, name)
+        if name not in self.READS or not callable(attr):
+            return attr
+
+        def call(*a, **kw):
+            import time
+            import psycopg
+            for attempt in range(self._retries):
+                try:
+                    return getattr(self._store, name)(*a, **kw)
+                except psycopg.OperationalError:
+                    if attempt == self._retries - 1:
+                        raise
+                    time.sleep(self._wait * (attempt + 1))
+                    self._reconnect()
+        return call

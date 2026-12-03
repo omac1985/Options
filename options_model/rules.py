@@ -75,23 +75,40 @@ def trend(closes, cfg) -> tuple[str | None, float | None]:
 
 
 def choose_strategy(iv_rank: float, iv: float, rv: float, tr: str, cfg) -> str | None:
-    """The design's strategy table."""
+    """The design's strategy table. With signals.premium_only the debit
+    rows are switched off."""
     s = cfg["signals"]
     if iv_rank >= s["iv_rank_high"] and iv > rv:
         return {"up": "put_credit_spread", "down": "call_credit_spread",
                 "neutral": "iron_condor"}[tr]
-    if iv_rank <= s["iv_rank_low"]:
+    if iv_rank <= s["iv_rank_low"] and not s.get("premium_only", False):
         return {"up": "call_debit_spread", "down": "put_debit_spread"}.get(tr)
     return None
 
 
+SHORT_CALL_STRATEGIES = ("call_credit_spread", "iron_condor", "call_debit_spread")
+
+
 def has_short_call(strategy: str) -> bool:
-    return strategy in ("call_credit_spread", "iron_condor", "call_debit_spread")
+    return strategy in SHORT_CALL_STRATEGIES
 
 
-def exdiv_overlap(start: dt.date, expiry: dt.date, cfg) -> dt.date | None:
-    """First day of a possible ex-dividend window inside (start, expiry], or None."""
+def exdiv_blocks(strategy: str, cfg) -> bool:
+    """Whether the ex-dividend check applies to this strategy. Default: every
+    strategy with a short call; events.exdiv_block_strategies narrows it."""
+    return strategy in cfg["events"].get("exdiv_block_strategies", SHORT_CALL_STRATEGIES)
+
+
+def exdiv_overlap(start: dt.date, expiry: dt.date, cfg, ticker: str | None = None) -> dt.date | None:
+    """First day of a possible ex-dividend window inside (start, expiry], or None.
+    events.exdiv_schedule[ticker] is "quarterly" (default: the month/day
+    window below), "monthly" (pays every month: always overlaps) or "none"."""
     ev = cfg["events"]
+    sched = ev.get("exdiv_schedule", {}).get(ticker, "quarterly")
+    if sched == "none":
+        return None
+    if sched == "monthly":
+        return start + dt.timedelta(days=1)
     lo, hi = ev["exdiv_window_days"]
     for year in range(start.year, expiry.year + 1):
         for m in ev["exdiv_months"]:
@@ -210,6 +227,18 @@ def build(strategy: str, legs: dict, ticker: str, cfg, d: Decision) -> list[tupl
         if buy.strike == sell.strike:
             d.stop("debit legs landed on the same strike")
             return None
+        cap = st.get("debit_max_width", {}).get(ticker)
+        if cap is not None and abs(sell.strike - buy.strike) > cap:
+            # Narrow the spread: sell the strike furthest from the long leg
+            # that is still within the cap, on the same side as the delta pick.
+            step = 1 if sell.strike > buy.strike else -1
+            within = [l for (rt, k), l in legs.items() if rt == right
+                      and 0 < (k - buy.strike) * step <= cap]
+            if not within:
+                d.stop(f"no {right} within ${cap:g} of the long {buy.strike:g}")
+                return None
+            sell = max(within, key=lambda l: abs(l.strike - buy.strike))
+            d.fired.append(f"debit width capped at ${cap:g}")
         d.fired.append(f"buy {right} {buy.strike:g} at delta {buy.delta:+.3f}, "
                        f"sell {right} {sell.strike:g} at delta {sell.delta:+.3f}")
         return [("buy", buy), ("sell", sell)]
@@ -282,9 +311,10 @@ def exit_plan(eco: dict, expiry: dt.date, cfg) -> dict:
 # ---------------------------------------------------------------- engine
 
 def evaluate(sig: Signals, quotes: list[OptionQuote], chain_as_of: dt.datetime,
-             chain_source: str, cfg) -> Decision:
+             chain_source: str, cfg, force_strategy: str | None = None) -> Decision:
     """All steps for one ticker and day. `quotes` have already passed
-    checks.check_option."""
+    checks.check_option. force_strategy skips the strategy table (used only
+    by the random-entry benchmark); every other step still applies."""
     d = Decision(sig.ticker, sig.trade_date)
     g = cfg["data_gate"]
 
@@ -308,14 +338,15 @@ def evaluate(sig: Signals, quotes: list[OptionQuote], chain_as_of: dt.datetime,
                    f"({sig.iv30:.4f} vs {sig.rv20:.4f})")
 
     # 3. strategy table
-    strategy = choose_strategy(sig.iv_rank, sig.iv30, sig.rv20, tr, cfg)
+    strategy = force_strategy or choose_strategy(sig.iv_rank, sig.iv30, sig.rv20, tr, cfg)
     if strategy is None:
         s = cfg["signals"]
         return d.stop(f"strategy table: IV rank {sig.iv_rank:.1f} with IV "
                       f"{'above' if sig.iv30 > sig.rv20 else 'not above'} realised and a {tr} trend "
                       f"matches no row (sell premium needs rank >= {s['iv_rank_high']} and IV > RV; "
                       f"buy spreads need rank <= {s['iv_rank_low']} and a trend)")
-    d.fired.append(f"strategy table -> {strategy}")
+    d.fired.append(f"strategy table -> {strategy}" if not force_strategy
+                   else f"strategy forced to {strategy} (benchmark)")
 
     # 4. expiry
     expiry = pick_expiry({q.expiry for q in quotes}, sig.trade_date, cfg)
@@ -325,8 +356,8 @@ def evaluate(sig: Signals, quotes: list[OptionQuote], chain_as_of: dt.datetime,
     d.fired.append(f"expiry {expiry} ({(expiry - sig.trade_date).days} days, monthly)")
 
     # 5. events (ETFs: ex-dividend only)
-    if has_short_call(strategy):
-        hit = exdiv_overlap(sig.trade_date, expiry, cfg)
+    if exdiv_blocks(strategy, cfg):
+        hit = exdiv_overlap(sig.trade_date, expiry, cfg, sig.ticker)
         if hit:
             return d.stop(f"events: possible ex-dividend window from {hit} before expiry "
                           f"{expiry}, and {strategy} has a short call")

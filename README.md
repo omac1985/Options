@@ -53,3 +53,21 @@ the rules that fired). Records with any missing field are rejected. Nothing plac
 Known gaps on the free data: no open interest (the bid-ask check stands in for liquidity on
 these three ETFs), and ex-dividend dates use a fixed quarterly window (10th-28th of Mar, Jun,
 Sep, Dec) instead of announced dates.
+
+## Grading and backtest (step 5)
+
+```
+python -m options_model.backtest --start 2023-06-01 --seeds 20   # replay the rules and grade every trade
+python -m options_model.engine grade                              # score logged paper trades that have closed
+```
+
+`options_model/grader.py` checks each open trade once a day at the close: take profit, stop loss,
+time exit at 21 days to expiry, or settlement at intrinsic value after expiry. Exits use the same
+fill assumption as entries (mid worsened by 25% of the bid-ask) plus $0.65 per contract per leg each
+way. Days with a leg unquoted are skipped, never guessed. The backtest uses exactly this grader.
+
+The backtest walks the days in order using only data that existed at each close, keeps the
+portfolio limits, and reports win rate, expectancy as a share of max loss, return, max drawdown and
+Sharpe, overall, per strategy and for each half of the period. Benchmarks: SPY bought and held, and
+the same strategy mix entered on random days (`--seeds` runs). Results go to
+`output/backtest/<time>.json` and the `backtests` table.

@@ -162,13 +162,14 @@ def main(argv=None) -> int:
     ap.add_argument("--end", type=dt.date.fromisoformat)
     ap.add_argument("--tickers", nargs="+")
     ap.add_argument("--seeds", type=int, default=20)
+    ap.add_argument("--config", type=Path, help="rules file (default: options_model/rules_v1.json)")
     ap.add_argument("--split", type=dt.date.fromisoformat,
                     help="first day of the held-out period (default: halfway)")
     args = ap.parse_args(argv)
     load_env(Path.cwd() / ".env")
-    from .store import Store
-    store = Store()
-    cfg = rules.load_config()
+    from .store import RetryingStore
+    store = RetryingStore()
+    cfg = rules.load_config(args.config) if args.config else rules.load_config()
     tickers = args.tickers or cfg["universe"]
     end = args.end or previous_weekday(dt.datetime.now(NY).date())
     version = f"{cfg['rules_name']}-{code_version()}-backtest"

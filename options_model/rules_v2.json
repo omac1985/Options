@@ -1,0 +1,109 @@
+{
+  "rules_name": "rules-2",
+  "note": "Step 6 tuning winner (variant per_ticker_2 in tuning_plan.md): rules-1 on 8 ETFs, up to 2 open trades per ticker and 3 per sector. Chosen on 2023-06-01 to 2025-02-28 by the pre-set rule (best expectancy with >= 30 trades); its in-sample expectancy was -0.02% of max loss, i.e. break-even, not an edge.",
+  "universe": [
+    "SPY",
+    "QQQ",
+    "IWM",
+    "DIA",
+    "XLF",
+    "GLD",
+    "TLT",
+    "XLE"
+  ],
+  "sector": {
+    "SPY": "us-large",
+    "QQQ": "us-tech",
+    "IWM": "us-small",
+    "DIA": "us-large",
+    "XLF": "us-financials",
+    "XLE": "us-energy",
+    "GLD": "gold",
+    "TLT": "treasuries"
+  },
+  "data_gate": {
+    "iv_min": 0.05,
+    "iv_max": 3.0,
+    "max_chain_age_days": 1
+  },
+  "liquidity": {
+    "max_spread_fraction_of_mid": 0.1,
+    "min_open_interest": 500,
+    "require_open_interest": false,
+    "require_open_interest_note": "The free data tiers carry no open interest. SPY, QQQ and IWM are among the most traded options, so the bid-ask check carries liquidity until a paid feed adds it."
+  },
+  "events": {
+    "exdiv_months": [
+      3,
+      6,
+      9,
+      12
+    ],
+    "exdiv_window_days": [
+      10,
+      28
+    ],
+    "exdiv_note": "ETFs have no earnings. Their quarterly ex-dividend dates fall between the 10th and 28th of Mar, Jun, Sep and Dec; any short call whose life overlaps that window is blocked.",
+    "exdiv_schedule": {
+      "SPY": "quarterly",
+      "QQQ": "quarterly",
+      "IWM": "quarterly",
+      "XLF": "quarterly",
+      "XLE": "quarterly",
+      "DIA": "monthly",
+      "TLT": "monthly",
+      "GLD": "none"
+    }
+  },
+  "signals": {
+    "iv_rank_high": 50,
+    "iv_rank_low": 25,
+    "sma_days": 50,
+    "trend_band": 0.02
+  },
+  "expiry": {
+    "target_days": 38,
+    "min_days": 30,
+    "max_days": 45,
+    "monthly_only": true
+  },
+  "strikes": {
+    "credit_short_delta": 0.25,
+    "width": {
+      "SPY": 5,
+      "QQQ": 5,
+      "IWM": 5,
+      "DIA": 5,
+      "GLD": 5,
+      "XLE": 2,
+      "TLT": 2,
+      "XLF": 1
+    },
+    "min_credit_fraction": 0.15,
+    "debit_long_delta": 0.55,
+    "debit_short_delta": 0.3,
+    "max_debit_fraction": 0.5,
+    "max_delta_miss": 0.05
+  },
+  "sizing": {
+    "account_usd": 25000,
+    "max_loss_fraction": 0.02,
+    "max_open": 5,
+    "max_per_ticker": 2,
+    "max_per_sector": 3
+  },
+  "fill": {
+    "spread_penalty": 0.25
+  },
+  "exits": {
+    "credit": {
+      "take_profit_fraction_of_credit": 0.5,
+      "stop_loss_multiple_of_credit": 2.0
+    },
+    "debit": {
+      "take_profit_multiple_of_cost": 1.5,
+      "stop_loss_fraction_of_cost": 0.5
+    },
+    "time_exit_dte": 21
+  }
+}

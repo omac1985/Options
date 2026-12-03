@@ -68,6 +68,14 @@ def test_monthly_expiry_pick():
     assert rules.pick_expiry({WEEKLY}, DAY, CFG) is None
 
 
+def test_adjusted_strikes_ignored():
+    q = chain()
+    odd = [OptionQuote("SPY", MONTHLY, 95.37, "put", AS_OF, 1.0, 1.04, None, None, None, None,
+                       None, None, None, "t", AS_OF)]
+    legs, F, T = rules.price_chain(q + odd, MONTHLY, 100.0, 0.04, AS_OF, "x")
+    assert ("put", 95.37) not in legs and ("put", 95.0) in legs
+
+
 def test_exdiv_window():
     assert rules.exdiv_overlap(dt.date(2026, 11, 10), dt.date(2026, 12, 18), CFG) == dt.date(2026, 12, 10)
     assert rules.exdiv_overlap(DAY, MONTHLY, CFG) is None

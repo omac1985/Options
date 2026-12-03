@@ -145,7 +145,9 @@ def price_chain(quotes: list[OptionQuote], expiry: dt.date, spot: float, r: floa
     T = vol.year_fraction(as_of, expiry)
     by_k: dict[float, dict[str, OptionQuote]] = defaultdict(dict)
     for q in quotes:
-        if q.expiry == expiry and q.mid is not None:
+        # Standard strikes only: odd strikes such as 444.78 are adjusted
+        # contracts left over from a corporate action, with non-standard deliverables.
+        if q.expiry == expiry and q.mid is not None and (q.strike * 2) == int(q.strike * 2):
             by_k[q.strike][q.option_right] = q
     pairs = [(k, s["call"].mid if "call" in s else None, s["put"].mid if "put" in s else None)
              for k, s in by_k.items()]
@@ -358,13 +360,13 @@ def evaluate(sig: Signals, quotes: list[OptionQuote], chain_as_of: dt.datetime,
     if eco["kind"] == "credit":
         frac = eco["entry_price"] / eco["width"]
         if frac < st["min_credit_fraction"]:
-            return d.stop(f"credit {eco['entry_price']:.2f} is {frac:.0%} of the "
+            return d.stop(f"prices: credit {eco['entry_price']:.2f} is {frac:.0%} of the "
                           f"{eco['width']:g} width (minimum {st['min_credit_fraction']:.0%})")
         score = frac
     else:
         frac = eco["entry_price"] / eco["width"]
         if frac > st["max_debit_fraction"]:
-            return d.stop(f"debit {eco['entry_price']:.2f} is {frac:.0%} of the "
+            return d.stop(f"prices: debit {eco['entry_price']:.2f} is {frac:.0%} of the "
                           f"{eco['width']:g} width (maximum {st['max_debit_fraction']:.0%})")
         score = 1 - frac
     d.fired.append(f"{eco['kind']} {eco['entry_price']:.2f} is {frac:.0%} of the {eco['width']:g} width")
@@ -454,7 +456,8 @@ def make_record(d: Decision, sig: Signals, rules_version: str, cfg, created_at: 
         "signals": {"iv_rank": round(sig.iv_rank, 2), "iv": round(sig.iv30, 6),
                     "rv_20d": round(sig.rv20, 6), "trend": tr, "sma_50": round(sma, 4),
                     "next_earnings": None, "next_earnings_note": "ETF: no earnings",
-                    "source": sig.vol_source, "as_of": sig.vol_computed_at},
+                    "source": sig.vol_source, "as_of": f"{sig.trade_date} close",
+                    "computed_at": sig.vol_computed_at},
         "trade": {"strategy": t["strategy"], "expiry": t["expiry"].isoformat(),
                   "days_to_expiry": (t["expiry"] - sig.trade_date).days,
                   "forward": round(t["forward"], 4), "contracts": t["contracts"],

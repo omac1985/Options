@@ -3,6 +3,7 @@
   python -m options_model.engine run                 # latest stored day; logs to the database
   python -m options_model.engine dry [--date D]      # print what it would do; stores nothing
   python -m options_model.engine dry --start 2025-01-02 --end 2025-03-31   # replay a range, print only
+  python -m options_model.engine grade               # score logged trades that have closed
 
 `run` logs a recommendation only for the latest trading day, and only
 before the next market open, so every logged trade was written before the
@@ -53,7 +54,8 @@ def load_inputs(store, ticker: str, day: dt.date):
     raw = RawResponse(QUOTE_SOURCE, "", row["computed_at"], 200, body)
     check_time = dt.datetime.combine(day, dt.time(18, 0), tzinfo=NY)
     spot = row["spot"]
-    quotes = [q for q in thetadata.parse_eod(raw, ticker, day)
+    parsed = thetadata.parse_eod(raw, ticker, day)
+    quotes = [q for q in parsed
               if abs(q.strike / spot - 1) <= STRIKE_BAND and check_option(q, check_time) is None]
     if not quotes:
         return "no usable option quotes in the stored chain"
@@ -65,8 +67,10 @@ def load_inputs(store, ticker: str, day: dt.date):
                         vol_computed_at=row["computed_at"].isoformat())
     chain_as_of = max(q.as_of for q in quotes)
     source = f"thetadata:eod raw_id={row['raw_id']}"
-    return sig, quotes, chain_as_of, source, {"daily_vol": f"{ticker}/{day}/{QUOTE_SOURCE}/"
-                                              f"{vol.METHOD_VERSION}", "chain_raw_id": row["raw_id"]}
+    snap = {"daily_vol": f"{ticker}/{day}/{QUOTE_SOURCE}/{vol.METHOD_VERSION}",
+            "chain_raw_id": row["raw_id"]}
+    marks = {(q.expiry, q.option_right, q.strike): (q.bid, q.ask) for q in parsed}
+    return sig, quotes, chain_as_of, source, snap, marks
 
 
 def decide_day(store, tickers, day, cfg, open_trades):
@@ -76,7 +80,7 @@ def decide_day(store, tickers, day, cfg, open_trades):
         if isinstance(got, str):
             decisions.append(rules.Decision(t, day, reason=f"data gate: {got}"))
             continue
-        sig, quotes, as_of, source, snap = got
+        sig, quotes, as_of, source, snap, _ = got
         d = rules.evaluate(sig, quotes, as_of, source, cfg)
         decisions.append(d)
         ctx[t] = (sig, snap)
@@ -93,9 +97,38 @@ def summarise(d: rules.Decision) -> str:
     return f"no trade: {d.reason}"
 
 
+def grade(store, latest: dt.date) -> int:
+    """Walk each ungraded recommendation forward day by day with the same
+    grader the backtest uses, and store an outcome once an exit rule fires."""
+    from . import grader
+    n_closed = 0
+    for rec in store.ungraded():
+        pos = grader.Position(rec)
+        closes = dict(store.closes_upto(pos.ticker, latest))
+        day = pos.entry_date + dt.timedelta(days=1)
+        while day <= latest and pos.outcome is None:
+            if day.weekday() < 5:
+                got = load_inputs(store, pos.ticker, day)
+                marks = got[5] if isinstance(got, tuple) else {}
+                pos.mark(day, marks, closes.get(day))
+            day += dt.timedelta(days=1)
+        rid = rec["identity"]["rec_id"]
+        if pos.outcome:
+            store.save_outcome(rid, pos.outcome)
+            store.commit()
+            n_closed += 1
+            o = pos.outcome
+            print(f"{rid}: closed {o['exit_date']} ({o['exit_reason']}), P&L ${o['pnl_usd']:+.2f}")
+        else:
+            print(f"{rid}: still open, marked ${pos.unrealised_usd():+.2f} at mid "
+                  f"({len(pos.marks)} closes checked)")
+    print(f"{n_closed} trade(s) graded.")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["run", "dry"])
+    ap.add_argument("mode", choices=["run", "dry", "grade"])
     ap.add_argument("--tickers", nargs="+")
     ap.add_argument("--date", type=dt.date.fromisoformat)
     ap.add_argument("--start", type=dt.date.fromisoformat)
@@ -114,6 +147,9 @@ def main(argv=None) -> int:
         cur.execute("select max(trade_date) from daily_vol where quote_source = %s "
                     "and method_version = %s", (QUOTE_SOURCE, vol.METHOD_VERSION))
         (latest,) = cur.fetchone()
+
+    if args.mode == "grade":
+        return grade(store, latest)
 
     if args.mode == "dry":
         if args.start:

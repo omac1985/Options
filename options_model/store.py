@@ -176,3 +176,27 @@ class Store:
                         "on conflict do nothing",
                         (ticker, day, rules_version, run_id, outcome, reason,
                          json.dumps(fired), rec_id))
+
+    # ---- step 5: grading and backtests
+
+    def save_backtest(self, version, params, summary, trades, equity) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("insert into backtests (rules_version, params, summary, trades, equity) "
+                        "values (%s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb)",
+                        (version, *(json.dumps(x, default=_jsonable)
+                                    for x in (params, summary, trades, equity))))
+
+    def ungraded(self) -> list[dict]:
+        with self.conn.cursor() as cur:
+            cur.execute("select r.record from recommendations r left join outcomes o "
+                        "on o.rec_id = r.rec_id where o.rec_id is null order by r.created_at")
+            return [row[0] for row in cur.fetchall()]
+
+    def save_outcome(self, rec_id: str, outcome: dict) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("insert into outcomes (rec_id, graded_at, exit_date, exit_reason, "
+                        "exit_price, pnl_usd, detail) values (%s, now(), %s, %s, %s, %s, %s::jsonb) "
+                        "on conflict do nothing",
+                        (rec_id, outcome["exit_date"], outcome["exit_reason"],
+                         outcome["exit_price"], outcome["pnl_usd"],
+                         json.dumps(outcome, default=_jsonable)))

@@ -282,9 +282,10 @@ def exit_plan(eco: dict, expiry: dt.date, cfg) -> dict:
 # ---------------------------------------------------------------- engine
 
 def evaluate(sig: Signals, quotes: list[OptionQuote], chain_as_of: dt.datetime,
-             chain_source: str, cfg) -> Decision:
+             chain_source: str, cfg, force_strategy: str | None = None) -> Decision:
     """All steps for one ticker and day. `quotes` have already passed
-    checks.check_option."""
+    checks.check_option. force_strategy skips the strategy table (used only
+    by the random-entry benchmark); every other step still applies."""
     d = Decision(sig.ticker, sig.trade_date)
     g = cfg["data_gate"]
 
@@ -308,14 +309,15 @@ def evaluate(sig: Signals, quotes: list[OptionQuote], chain_as_of: dt.datetime,
                    f"({sig.iv30:.4f} vs {sig.rv20:.4f})")
 
     # 3. strategy table
-    strategy = choose_strategy(sig.iv_rank, sig.iv30, sig.rv20, tr, cfg)
+    strategy = force_strategy or choose_strategy(sig.iv_rank, sig.iv30, sig.rv20, tr, cfg)
     if strategy is None:
         s = cfg["signals"]
         return d.stop(f"strategy table: IV rank {sig.iv_rank:.1f} with IV "
                       f"{'above' if sig.iv30 > sig.rv20 else 'not above'} realised and a {tr} trend "
                       f"matches no row (sell premium needs rank >= {s['iv_rank_high']} and IV > RV; "
                       f"buy spreads need rank <= {s['iv_rank_low']} and a trend)")
-    d.fired.append(f"strategy table -> {strategy}")
+    d.fired.append(f"strategy table -> {strategy}" if not force_strategy
+                   else f"strategy forced to {strategy} (benchmark)")
 
     # 4. expiry
     expiry = pick_expiry({q.expiry for q in quotes}, sig.trade_date, cfg)

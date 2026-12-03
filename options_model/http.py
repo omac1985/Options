@@ -28,4 +28,13 @@ def get_json(source: str, base: str, path: str, params: dict, headers: dict,
                 continue
             body = e.read().decode("utf-8", "replace")[:2000]
             return RawResponse(source, endpoint, fetched_at, e.code, {"error": body})
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            # Network trouble (timeout, DNS, dropped connection): retry, and if it
+            # persists return status 0 so the caller records a FAIL and carries on
+            # instead of the whole run crashing.
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt * 5)
+                continue
+            return RawResponse(source, endpoint, fetched_at, 0,
+                               {"error": f"network: {type(e).__name__}: {e}"[:2000]})
     raise AssertionError("unreachable")

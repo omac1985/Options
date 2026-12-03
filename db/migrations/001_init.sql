@@ -100,8 +100,7 @@ begin
     raise exception 'recommendations are append-only';
 end $$;
 
-drop trigger if exists recommendations_append_only on recommendations;
-create trigger recommendations_append_only
+create or replace trigger recommendations_append_only
     before update or delete on recommendations
     for each row execute function forbid_change();
 

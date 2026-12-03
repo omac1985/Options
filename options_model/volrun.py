@@ -1,7 +1,7 @@
 """Volatility runs.
 
   python -m options_model.volrun backfill --start 2023-06-01 [--end 2026-12-02]
-  python -m options_model.volrun daily            # previous weekday
+  python -m options_model.volrun daily            # today after 17:45 ET, else previous weekday
   python -m options_model.volrun compare          # our IV vs Alpaca's, latest stored chain
 
 Uses ThetaData end-of-day quotes for the daily measures (one consistent
@@ -184,7 +184,10 @@ def main(argv=None) -> int:
     if args.mode == "compare":
         return compare(store, args.tickers)
     if args.mode == "daily":
-        day = previous_weekday(today)
+        # ThetaData builds the end-of-day report around 17:15 ET, so after
+        # 17:45 on a weekday "daily" means today; before that, the last weekday.
+        now = dt.datetime.now(NY)
+        day = today if today.weekday() < 5 and now.time() >= dt.time(17, 45) else previous_weekday(today)
         return run_days(store, args.tickers, day, day, "daily")
     if not args.start:
         sys.exit("backfill needs --start")

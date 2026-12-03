@@ -82,5 +82,43 @@ class Store:
                 [(run_id, raw_id, source, reason, json.dumps(asdict(row), default=_jsonable))
                  for row, reason in rejects])
 
+    def save_rates(self, rows: dict, source: str, fetched_at) -> None:
+        with self.conn.cursor() as cur:
+            cur.executemany(
+                "insert into rates (rate_date, source, value_pct, fetched_at) "
+                "values (%s,%s,%s,%s) on conflict do nothing",
+                [(d, source, v, fetched_at) for d, v in rows.items()])
+
+    def closes_upto(self, ticker: str, day) -> list[tuple]:
+        """[(bar_date, close)] oldest first, Alpaca IEX bars on or before day."""
+        with self.conn.cursor() as cur:
+            cur.execute("select bar_date, close from stock_bars where ticker = %s and "
+                        "bar_date <= %s and source = 'alpaca' order by bar_date", (ticker, day))
+            return [(d, float(c)) for d, c in cur.fetchall()]
+
+    def iv_history(self, ticker: str, before, quote_source: str, method: str) -> list[float]:
+        with self.conn.cursor() as cur:
+            cur.execute("select atm_iv_30d from daily_vol where ticker = %s and trade_date < %s "
+                        "and quote_source = %s and method_version = %s and atm_iv_30d is not null "
+                        "order by trade_date desc limit 300",
+                        (ticker, before, quote_source, method))
+            return [float(v) for (v,) in reversed(cur.fetchall())]
+
+    def has_daily_vol(self, ticker: str, day, quote_source: str, method: str) -> bool:
+        with self.conn.cursor() as cur:
+            cur.execute("select 1 from daily_vol where ticker = %s and trade_date = %s and "
+                        "quote_source = %s and method_version = %s",
+                        (ticker, day, quote_source, method))
+            return cur.fetchone() is not None
+
+    def save_daily_vol(self, row: dict) -> None:
+        cols = list(row)
+        with self.conn.cursor() as cur:
+            cur.execute(
+                f"insert into daily_vol ({', '.join(cols)}) values "
+                f"({', '.join(['%s'] * len(cols))}) on conflict do nothing",
+                [json.dumps(v, default=_jsonable) if k == "detail" else v
+                 for k, v in row.items()])
+
     def commit(self) -> None:
         self.conn.commit()

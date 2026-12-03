@@ -20,6 +20,7 @@ from .timeutil import NY, now_utc
 
 DEFAULT_TICKERS = ["SPY", "QQQ", "IWM"]
 EXPIRY_WINDOW_DAYS = (20, 60)   # wider than the rules' 30-45 so exits can be tracked
+STRIKE_BAND = 0.20              # keep strikes within 20% of the stock price
 
 
 def load_env(path: Path) -> None:
@@ -67,7 +68,8 @@ def main(argv=None) -> int:
     store = None if args.dry_run else __import__(
         "options_model.store", fromlist=["Store"]).Store()
     run_id = store.start_run("daily", code_version()) if store else 0
-    summary, failures = [], 0
+    summary = []
+    failures = 0
 
     def handle(raw, rows, check, saver, label):
         nonlocal failures
@@ -92,10 +94,19 @@ def main(argv=None) -> int:
         bars = alpaca.parse_bars(raw, t) if raw.http_status == 200 else []
         handle(raw, bars, lambda b: check_bar(b, today_ny),
                store.save_bars if store else None, f"{t} stock bars (alpaca)")
+        good_bars = [b for b in bars if check_bar(b, today_ny) is None]
+        if not good_bars:
+            failures += 1
+            summary.append(f"FAIL  {t}: no valid stock price, skipping its options")
+            continue
+        spot = max(good_bars, key=lambda b: b.bar_date).close
+
+        def near(quotes):
+            return [q for q in quotes if abs(q.strike / spot - 1) <= STRIKE_BAND]
 
         lo, hi = (today_ny + dt.timedelta(days=d) for d in EXPIRY_WINDOW_DAYS)
         for raw in alpaca.fetch_chain(t, lo, hi):
-            quotes = alpaca.parse_chain(raw, t) if raw.http_status == 200 else []
+            quotes = near(alpaca.parse_chain(raw, t)) if raw.http_status == 200 else []
             handle(raw, quotes, lambda q: check_option(q, now),
                    store.save_quotes if store else None, f"{t} option chain (alpaca)")
 
@@ -103,7 +114,7 @@ def main(argv=None) -> int:
             day = previous_weekday(today_ny)
             raw = thetadata.fetch_eod(t, day)
             quotes = thetadata.parse_eod(raw, t, day) if raw.http_status == 200 else []
-            quotes = [q for q in quotes if lo <= q.expiry <= hi]
+            quotes = near([q for q in quotes if lo <= q.expiry <= hi])
             handle(raw, quotes, lambda q: check_option(q, now),
                    store.save_quotes if store else None, f"{t} end-of-day {day} (thetadata)")
 

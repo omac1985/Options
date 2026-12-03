@@ -95,7 +95,7 @@ create table if not exists outcomes (
 
 -- Append-only: recommendations may never be edited or deleted.
 create or replace function forbid_change() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = '' as $$
 begin
     raise exception 'recommendations are append-only';
 end $$;
@@ -104,3 +104,14 @@ drop trigger if exists recommendations_append_only on recommendations;
 create trigger recommendations_append_only
     before update or delete on recommendations
     for each row execute function forbid_change();
+
+-- Supabase exposes the public schema over its web API. Row level security
+-- with no policies blocks that API entirely; the model connects directly
+-- as the database owner, which is not affected.
+alter table runs            enable row level security;
+alter table raw_responses   enable row level security;
+alter table stock_bars      enable row level security;
+alter table option_quotes   enable row level security;
+alter table rejected_rows   enable row level security;
+alter table recommendations enable row level security;
+alter table outcomes        enable row level security;

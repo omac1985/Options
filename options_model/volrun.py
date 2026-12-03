@@ -101,50 +101,72 @@ def run_days(store, tickers, start, end, kind):
 
 
 def compare(store, tickers) -> int:
-    """Our Black-76 IV against Alpaca's on the latest stored Alpaca chain,
-    for strikes within 5% of the price with both a call and a put."""
-    from .timeutil import now_utc
+    """Our Black-76 IV against Alpaca's on the latest stored Alpaca chain.
+
+    Alpaca's per-contract IVs use their own underlying price and carry
+    assumptions, which pushes call IVs one way and put IVs the other. Our
+    forward comes from put-call parity on the same quotes. Averaging call and
+    put IV at each strike cancels that forward difference, so the check
+    compares the call/put average (limit 1 vol point) and also reports the
+    one-sided gaps for information."""
     text, _ = rates.fetch_csv()
     rate_table = rates.parse(text)
     worst = 0.0
     with store.conn.cursor() as cur:
+        cur.execute("select max(r.run_id) from raw_responses r join option_quotes q "
+                    "on q.raw_id = r.raw_id where q.source = 'alpaca'")
+        (run_id,) = cur.fetchone()
         for t in tickers:
-            cur.execute("select max(fetched_at) from option_quotes where ticker=%s and source='alpaca'", (t,))
-            (latest,) = cur.fetchone()
-            cur.execute("select expiry, strike, option_right, as_of, bid, ask, iv from option_quotes "
-                        "where ticker=%s and source='alpaca' and fetched_at=%s", (t, latest))
+            cur.execute("select q.expiry, q.strike, q.option_right, q.as_of, q.bid, q.ask, q.iv "
+                        "from option_quotes q join raw_responses r on r.raw_id = q.raw_id "
+                        "where r.run_id = %s and q.ticker = %s and q.source = 'alpaca'", (run_id, t))
             rows = cur.fetchall()
-            closes = store.closes_upto(t, latest.date())
-            spot, r = closes[-1][1], rates.rate_on(rate_table, latest.date())
-            by_exp = {}
+            if not rows:
+                print(f"{t}: no Alpaca quotes in run {run_id}")
+                continue
+            day = max(x[3] for x in rows).astimezone(NY).date()
+            r = rates.rate_on(rate_table, day)
+            spot = store.closes_upto(t, day)[-1][1]
+            by_exp: dict = {}
             for e, k, side, as_of, b, a, iv in rows:
-                if b and a and b > 0:
+                if b is not None and a is not None and b > 0:
                     by_exp.setdefault(e, {}).setdefault(float(k), {})[side] = (
                         (float(b) + float(a)) / 2, None if iv is None else float(iv), as_of)
-            diffs = []
+            avg_diffs, one_sided = [], {"call": [], "put": []}
             for e, strikes in by_exp.items():
-                as_of = next(iter(next(iter(strikes.values())).values()))[2]
+                as_of = max(v[2] for sides in strikes.values() for v in sides.values())
                 T = vol.year_fraction(as_of, e)
-                pairs = [(k, v.get("call", (None,))[0], v.get("put", (None,))[0]) for k, v in strikes.items()]
+                pairs = [(k, v.get("call", (None,))[0], v.get("put", (None,))[0])
+                         for k, v in strikes.items()]
                 F = pricing.forward_from_parity(pairs, T, r, spot)
                 if F is None:
                     continue
                 for k, sides in strikes.items():
-                    if abs(k / spot - 1) > 0.05:
+                    if abs(k / F - 1) > 0.05:
                         continue
-                    for side, (mid, their_iv, _) in sides.items():
-                        ours = pricing.implied_vol(mid, F, k, T, r, side)
-                        if ours is not None and their_iv is not None:
-                            diffs.append(abs(ours - their_iv))
-            if diffs:
-                med, p90 = statistics.median(diffs), sorted(diffs)[int(0.9 * len(diffs))]
+                    ours = {}
+                    for side, (mid, theirs, _) in sides.items():
+                        iv = pricing.implied_vol(mid, F, k, T, r, side)
+                        if iv is not None and theirs is not None:
+                            ours[side] = (iv, theirs)
+                            one_sided[side].append(iv - theirs)
+                    if len(ours) == 2:
+                        o = (ours["call"][0] + ours["put"][0]) / 2
+                        a_ = (ours["call"][1] + ours["put"][1]) / 2
+                        avg_diffs.append(abs(o - a_))
+            if avg_diffs:
+                med = statistics.median(avg_diffs)
+                p90 = sorted(avg_diffs)[int(0.9 * len(avg_diffs))]
                 worst = max(worst, med)
-                print(f"{t}: {len(diffs)} contracts within 5% of spot; |ours - Alpaca| "
-                      f"median {med*100:.2f} vol points, 90th pct {p90*100:.2f}")
+                side_txt = ", ".join(f"{s_} {statistics.median(v) * 100:+.2f}"
+                                     for s_, v in one_sided.items() if v)
+                print(f"{t}: {len(avg_diffs)} strikes within 5% of the forward; call/put-average "
+                      f"gap median {med * 100:.2f}, 90th pct {p90 * 100:.2f} vol points "
+                      f"(one-sided medians, ours minus Alpaca: {side_txt})")
             else:
                 print(f"{t}: nothing comparable")
-    verdict = "PASS" if worst <= 0.02 else "FAIL"
-    print(f"{verdict}  worst median difference {worst*100:.2f} vol points (limit 2.00)")
+    verdict = "PASS" if worst <= 0.01 else "FAIL"
+    print(f"{verdict}  worst median call/put-average gap {worst * 100:.2f} vol points (limit 1.00)")
     return 0 if verdict == "PASS" else 1
 
 

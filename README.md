@@ -31,3 +31,25 @@ Per ticker and day it stores 30-day at-the-money implied volatility (Black-76 on
 from put-call parity, total variance interpolated between the expiries either side of 30 days),
 20-day realised volatility from IEX closes, and IV rank over the past 252 trading days
 (empty until 200 days exist). The interest rate is FRED's 3-month T-bill (DTB3).
+
+## Rules engine (step 4)
+
+```
+python -m options_model.engine dry                                    # latest stored day, print only
+python -m options_model.engine dry --start 2023-06-01 --json          # replay history, print only
+python -m options_model.engine run                                    # log the latest day (before the next open)
+```
+
+The rules and every threshold are in `options_model/rules_v1.json`; the steps are in
+`options_model/rules.py` (data gate, trend and volatility signals, strategy table, monthly
+expiry 30-45 days out, ex-dividend filter, strikes by our own delta, liquidity, credit/debit
+limits, sizing on a $25,000 paper account, portfolio limits, fixed ranking). Any failed step
+means "no trade" with the reason.
+
+`run` writes each trade as one JSON record to the append-only `recommendations` table and
+to `output/recs/<date>.json`, and one row per ticker to `decisions` (trade or no trade, with
+the rules that fired). Records with any missing field are rejected. Nothing places orders.
+
+Known gaps on the free data: no open interest (the bid-ask check stands in for liquidity on
+these three ETFs), and ex-dividend dates use a fixed quarterly window (10th-28th of Mar, Jun,
+Sep, Dec) instead of announced dates.

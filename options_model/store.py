@@ -122,3 +122,57 @@ class Store:
 
     def commit(self) -> None:
         self.conn.commit()
+
+    # ---- step 4: rules engine
+
+    def daily_vol_row(self, ticker: str, day, quote_source: str, method: str) -> dict | None:
+        with self.conn.cursor() as cur:
+            cur.execute("select d.spot, d.spot_source, d.rate, d.atm_iv_30d, d.rv_20d, d.iv_rank, "
+                        "d.raw_id, d.computed_at, r.raw_path, r.source from daily_vol d "
+                        "left join raw_responses r on r.raw_id = d.raw_id where d.ticker = %s and "
+                        "d.trade_date = %s and d.quote_source = %s and d.method_version = %s",
+                        (ticker, day, quote_source, method))
+            row = cur.fetchone()
+        if row is None:
+            return None
+        keys = ["spot", "spot_source", "rate", "iv30", "rv20", "iv_rank", "raw_id",
+                "computed_at", "raw_path", "raw_source"]
+        out = dict(zip(keys, row))
+        for k in ("spot", "rate", "iv30", "rv20", "iv_rank"):
+            out[k] = None if out[k] is None else float(out[k])
+        return out
+
+    def read_raw(self, raw_path: str):
+        return json.loads(gzip.decompress((self.raw_dir / raw_path).read_bytes()))
+
+    def open_trades(self, day) -> list[dict]:
+        """Recommendations with no graded outcome whose time exit is after day."""
+        with self.conn.cursor() as cur:
+            cur.execute("select r.rec_id, r.record->'underlying'->>'ticker' from recommendations r "
+                        "left join outcomes o on o.rec_id = r.rec_id where o.rec_id is null and "
+                        "(r.record->'exit_plan'->>'time_exit_date')::date > %s and "
+                        "(r.record->'underlying'->>'price_as_of')::date < %s", (day, day))
+            return [{"rec_id": a, "ticker": b} for a, b in cur.fetchall()]
+
+    def save_recommendation(self, rec: dict, run_id: int) -> None:
+        i = rec["identity"]
+        with self.conn.cursor() as cur:
+            cur.execute("insert into recommendations (rec_id, created_at, rules_version, run_id, "
+                        "record) values (%s, %s, %s, %s, %s::jsonb) on conflict do nothing",
+                        (i["rec_id"], i["created_at"], i["rules_version"], run_id,
+                         json.dumps(rec, default=_jsonable)))
+
+    def has_decision(self, ticker: str, day, rules_version: str) -> bool:
+        with self.conn.cursor() as cur:
+            cur.execute("select 1 from decisions where ticker = %s and trade_date = %s and "
+                        "rules_version = %s", (ticker, day, rules_version))
+            return cur.fetchone() is not None
+
+    def save_decision(self, ticker, day, rules_version, run_id, outcome, reason, fired,
+                      rec_id) -> None:
+        with self.conn.cursor() as cur:
+            cur.execute("insert into decisions (ticker, trade_date, rules_version, run_id, outcome, "
+                        "reason, rules_fired, rec_id) values (%s,%s,%s,%s,%s,%s,%s::jsonb,%s) "
+                        "on conflict do nothing",
+                        (ticker, day, rules_version, run_id, outcome, reason,
+                         json.dumps(fired), rec_id))

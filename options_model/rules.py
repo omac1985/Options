@@ -24,6 +24,9 @@ from . import pricing, vol
 from .models import OptionQuote
 
 CONFIG_PATH = Path(__file__).with_name("rules_v1.json")
+# The rules used for forward paper trading: the tuned winner, frozen on 3 Dec
+# 2026. Any change to it starts a new rules_name and restarts the paper clock.
+LIVE_CONFIG_PATH = Path(__file__).with_name("rules_v2.json")
 
 
 def load_config(path: Path = CONFIG_PATH) -> dict:

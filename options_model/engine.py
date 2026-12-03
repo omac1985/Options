@@ -134,11 +134,13 @@ def main(argv=None) -> int:
     ap.add_argument("--start", type=dt.date.fromisoformat)
     ap.add_argument("--end", type=dt.date.fromisoformat)
     ap.add_argument("--json", action="store_true", help="dry: print full records")
+    ap.add_argument("--config", type=Path, default=rules.LIVE_CONFIG_PATH,
+                    help="rules file (default: the frozen paper-trading rules, rules_v2.json)")
     args = ap.parse_args(argv)
     load_env(Path.cwd() / ".env")
     from .store import Store
     store = Store()
-    cfg = rules.load_config()
+    cfg = rules.load_config(args.config)
     tickers = args.tickers or cfg["universe"]
     rules_version = f"{cfg['rules_name']}-{code_version()}"
     now = now_utc()

@@ -18,7 +18,7 @@ from .checks import check_bar, check_option
 from .sources import alpaca, thetadata
 from .timeutil import NY, now_utc
 
-DEFAULT_TICKERS = ["SPY", "QQQ", "IWM"]
+DEFAULT_TICKERS = ["SPY", "QQQ", "IWM", "DIA", "XLF", "GLD", "TLT", "XLE"]   # = rules_v2 universe
 EXPIRY_WINDOW_DAYS = (20, 60)   # wider than the rules' 30-45 so exits can be tracked
 STRIKE_BAND = 0.20              # keep strikes within 20% of the stock price
 

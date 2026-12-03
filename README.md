@@ -71,3 +71,15 @@ portfolio limits, and reports win rate, expectancy as a share of max loss, retur
 Sharpe, overall, per strategy and for each half of the period. Benchmarks: SPY bought and held, and
 the same strategy mix entered on random days (`--seeds` runs). Results go to
 `output/backtest/<time>.json` and the `backtests` table.
+
+## Daily page and evening run (step 6)
+
+```
+streamlit run app/app.py           # the daily page, read-only, at http://localhost:8501
+python -m options_model.daily      # the whole evening run: ingest, volrun, engine run, engine grade
+```
+
+Forward paper trading uses the frozen rules in `options_model/rules_v2.json` (8 ETFs, up to 2
+open trades per ticker). `scripts/daily.ps1` is the Windows Task Scheduler entry: it starts the
+Theta Terminal if needed and runs the evening run each weekday at about 18:15 New York time.
+Logs go to `output/daily/<date>.log`.

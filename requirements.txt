@@ -1,3 +1,5 @@
 psycopg[binary]>=3.2
 tzdata>=2024.1
 pytest>=8
+streamlit>=1.40
+pandas>=2.2

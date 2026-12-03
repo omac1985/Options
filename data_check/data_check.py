@@ -121,21 +121,28 @@ def check_alpaca() -> None:
                        alpaca_headers())
     bars = (json.loads(body).get("bars") or []) if status == 200 else []
     ok(status == 200 and len(bars) > 20, f"daily stock bars from IEX: {len(bars)} bars since {start}")
+    spot = bars[-1]["c"] if bars else None
     if bars:
-        print(f"      latest bar {bars[-1]['t']} close {bars[-1]['c']}")
+        print(f"      latest bar {bars[-1]['t']} close {spot}")
 
     snaps = alpaca_chain(TICKER)
     save(f"alpaca_{TICKER}_chain.json", snaps)
     n = len(snaps)
     ok(n > 50, f"option chain 30-45 days out: {n} contracts")
-    has_iv = sum(1 for s in snaps.values() if s.get("impliedVolatility") is not None)
-    has_delta = sum(1 for s in snaps.values() if (s.get("greeks") or {}).get("delta") is not None)
-    has_quote = sum(1 for s in snaps.values() if (s.get("latestQuote") or {}).get("bp") is not None)
+    # Far-from-the-money strikes often have no greeks; the rules only use
+    # strikes near the price, so judge coverage within +/-15% of spot.
+    near = {sym: s for sym, s in snaps.items()
+            if spot is None or abs(parse_occ(sym)["strike"] / spot - 1) <= 0.15}
+    m = len(near)
+    has_iv = sum(1 for s in near.values() if s.get("impliedVolatility") is not None)
+    has_delta = sum(1 for s in near.values() if (s.get("greeks") or {}).get("delta") is not None)
+    has_quote = sum(1 for s in near.values() if (s.get("latestQuote") or {}).get("bp") is not None)
     has_bar = sum(1 for s in snaps.values() if s.get("dailyBar") or s.get("prevDailyBar"))
-    if n:
-        ok(has_iv / n > 0.8, f"implied volatility filled on {has_iv}/{n}")
-        ok(has_delta / n > 0.8, f"delta filled on {has_delta}/{n}")
-        ok(has_quote / n > 0.8, f"bid/ask quote filled on {has_quote}/{n}")
+    if m:
+        print(f"INFO  {m}/{n} contracts have strikes within 15% of the stock price")
+        ok(has_iv / m > 0.95, f"implied volatility filled on {has_iv}/{m} near-the-money")
+        ok(has_delta / m > 0.95, f"delta filled on {has_delta}/{m} near-the-money")
+        ok(has_quote / m > 0.95, f"bid/ask quote filled on {has_quote}/{m} near-the-money")
         print(f"INFO  daily bar present on {has_bar}/{n}")
         # A few contracts near 0.25 delta puts, which the rules care about
         puts = [(sym, s) for sym, s in snaps.items()

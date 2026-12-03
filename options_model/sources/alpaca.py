@@ -66,7 +66,7 @@ def parse_chain(raw: RawResponse, ticker: str) -> list[OptionQuote]:
 def fetch_bars(ticker: str, start: dt.date) -> RawResponse:
     return get_json(SOURCE, DATA, f"/v2/stocks/{ticker}/bars",
                     {"timeframe": "1Day", "start": start.isoformat(),
-                     "feed": "iex", "limit": 1000, "adjustment": "raw"}, _headers())
+                     "feed": "iex", "limit": 10000, "adjustment": "raw"}, _headers())
 
 
 def parse_bars(raw: RawResponse, ticker: str) -> list[StockBar]:

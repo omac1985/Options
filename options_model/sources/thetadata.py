@@ -13,11 +13,14 @@ TERMINAL = "http://127.0.0.1:25503"
 SOURCE = "thetadata"
 
 
-def fetch_eod(ticker: str, day: dt.date, expiration: str = "*") -> RawResponse:
+def fetch_eod(ticker: str, day: dt.date, expiration: str = "*",
+              max_dte: int | None = None) -> RawResponse:
     d = day.strftime("%Y%m%d")
-    return get_json(SOURCE, TERMINAL, "/v3/option/history/eod",
-                    {"symbol": ticker, "expiration": expiration,
-                     "start_date": d, "end_date": d, "format": "json"}, {})
+    params = {"symbol": ticker, "expiration": expiration,
+              "start_date": d, "end_date": d, "format": "json"}
+    if max_dte is not None:
+        params["max_dte"] = max_dte
+    return get_json(SOURCE, TERMINAL, "/v3/option/history/eod", params, {})
 
 
 def _as_of(row: dict, day: dt.date) -> dt.datetime:
